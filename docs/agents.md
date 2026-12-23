@@ -107,6 +107,8 @@ Links that tools hand out for people use `SHARTIFACTS_PUBLIC_ORIGIN` when it is 
 | `begin_media_upload` | `mime_type`                                                                                        | Upload ID, starting offset, chunk limit                              |
 | `upload_media_chunk` | `upload_id`, `offset`, `data_base64`, `final`                                                      | Next offset, or committed media URL                                  |
 
+`list_artifacts`, `search_artifacts`, `get_artifact`, `list_media` and `get_design_system` carry MCP's `readOnlyHint`, because nothing they are given makes them change anything. A client that asks before a tool writes, such as Claude Code in plan mode, runs them without asking. A session that was open before a server upgrade sees the hint after it reconnects.
+
 ## How agents work with artifacts
 
 **Edits.** For small changes an agent sends `edits`, a list of `{old_str, new_str}` pairs, instead of the whole source — the same shape as Claude's artifact `update` command. Each `old_str` must appear exactly once in the latest source (as changed by the edits before it); they apply in order, all or none, and a failure names the edit and why. Omitting `title`, `kind`, `description` or `icon` keeps them. Omitting both `content` and `edits` keeps the source, so a rename is one small call. An edit with `file` changes that supporting file instead of the main source.
