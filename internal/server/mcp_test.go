@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -349,5 +350,21 @@ func TestMCPFiles(t *testing.T) {
 	broken := call("update_artifact", map[string]any{"id": id, "base_version": 2, "files": map[string]any{"C.tsx": nil}})["structuredContent"].(map[string]any)
 	if w, _ := broken["warnings"].([]any); len(w) != 1 || !strings.Contains(w[0].(string), "not among the artifact's files") {
 		t.Fatal(broken)
+	}
+}
+
+// Clients let a read-only tool run without asking a person, so the mark must be on the tools
+// that only look things up and never on one that can write.
+func TestMCPReadOnlyTools(t *testing.T) {
+	marked := []string{}
+	for _, tool := range mcpRequest(t, testServer(t), "http://127.0.0.1:8080", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)["tools"].([]any) {
+		item := tool.(map[string]any)
+		if a, ok := item["annotations"].(map[string]any); ok && a["readOnlyHint"] == true {
+			marked = append(marked, item["name"].(string))
+		}
+	}
+	slices.Sort(marked)
+	if want := []string{"get_artifact", "get_design_system", "list_artifacts", "list_media", "search_artifacts"}; !slices.Equal(marked, want) {
+		t.Fatalf("read-only tools %v, want %v", marked, want)
 	}
 }

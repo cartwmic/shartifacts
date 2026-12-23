@@ -120,6 +120,11 @@ func rawJSON(v map[string]any) json.RawMessage {
 	return b
 }
 
+// readOnly marks the tools that only look things up. A client that asks a person before a
+// tool changes anything (Claude Code's plan mode) runs these without asking, so give it to a
+// tool only when no input makes it save, change or delete something.
+var readOnly = &mcp.ToolAnnotations{ReadOnlyHint: true}
+
 // mcpServer builds the server for one request; agent is the name of the token that signed
 // it in, if one did.
 func (s *Server) mcpServer(baseURL, uploadPath, agent string, src sourceHeaders) *mcp.Server {
@@ -184,7 +189,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		Cursor   string `json:"cursor,omitempty" jsonschema:"The next_cursor of the previous page, for the page after it"`
 		Archived string `json:"archived,omitempty" jsonschema:"exclude (default): the library; only: just the archive; include: both"`
 	}
-	mcp.AddTool(m, &mcp.Tool{Name: "list_artifacts", Description: "List the library, most recently updated first, 50 at a time (id, title, kind, version, updated_at, description, icon, tags, pinned, open_comments). Archived artifacts are left out unless archived is only or include (they carry archived_at). total counts those listed, archived counts the archive when it is left out, and next_cursor fetches the next page. To find something specific, search_artifacts is quicker."}, func(ctx context.Context, req *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "list_artifacts", Annotations: readOnly, Description: "List the library, most recently updated first, 50 at a time (id, title, kind, version, updated_at, description, icon, tags, pinned, open_comments). Archived artifacts are left out unless archived is only or include (they carry archived_at). total counts those listed, archived counts the archive when it is left out, and next_cursor fetches the next page. To find something specific, search_artifacts is quicker."}, func(ctx context.Context, req *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
 		filter, err := store.ParseArchiveFilter(in.Archived)
 		if err != nil {
 			return nil, nil, err
@@ -209,7 +214,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		Limit    int    `json:"limit,omitempty"`
 		Archived string `json:"archived,omitempty" jsonschema:"exclude (default): the library; only: just the archive (as is:archived); include: both"`
 	}
-	mcp.AddTool(m, &mcp.Tool{Name: "search_artifacts", Description: "Find artifacts by what they contain or are about, ranked, with a matching excerpt for each and a corrected query when words were misspelt. Use it before list_artifacts when looking for something specific."}, func(ctx context.Context, req *mcp.CallToolRequest, in SearchInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "search_artifacts", Annotations: readOnly, Description: "Find artifacts by what they contain or are about, ranked, with a matching excerpt for each and a corrected query when words were misspelt. Use it before list_artifacts when looking for something specific."}, func(ctx context.Context, req *mcp.CallToolRequest, in SearchInput) (*mcp.CallToolResult, any, error) {
 		limit := in.Limit
 		if limit <= 0 {
 			limit = 10
@@ -272,7 +277,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		}
 		return out
 	}
-	mcp.AddTool(m, &mcp.Tool{Name: "get_artifact", Description: "Read an artifact. Returns the latest revision; version for one revision; history:true for all. runtime_errors lists errors browsers hit in that version."}, func(ctx context.Context, req *mcp.CallToolRequest, in GetInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "get_artifact", Annotations: readOnly, Description: "Read an artifact. Returns the latest revision; version for one revision; history:true for all. runtime_errors lists errors browsers hit in that version."}, func(ctx context.Context, req *mcp.CallToolRequest, in GetInput) (*mcp.CallToolResult, any, error) {
 		a, e := s.Store.Get(in.ID)
 		if e != nil {
 			return nil, nil, e
@@ -427,7 +432,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		Limit  int    `json:"limit,omitempty"`
 		Cursor string `json:"cursor,omitempty" jsonschema:"The next_cursor of the previous page, for the page after it"`
 	}
-	mcp.AddTool(m, &mcp.Tool{Name: "list_media", Description: "List uploaded media, newest first, 50 at a time (url, MIME type, size, name; URLs are reusable), filtered by name or type; total counts the matches and next_cursor fetches the next page. Also returns the upload URL and a ready-to-run curl command for local files."}, func(ctx context.Context, req *mcp.CallToolRequest, in ListMediaInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "list_media", Annotations: readOnly, Description: "List uploaded media, newest first, 50 at a time (url, MIME type, size, name; URLs are reusable), filtered by name or type; total counts the matches and next_cursor fetches the next page. Also returns the upload URL and a ready-to-run curl command for local files."}, func(ctx context.Context, req *mcp.CallToolRequest, in ListMediaInput) (*mcp.CallToolResult, any, error) {
 		items, err := s.Store.ListMedia()
 		if err != nil {
 			return nil, nil, err
@@ -481,7 +486,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		})
 	}
 
-	mcp.AddTool(m, &mcp.Tool{Name: "get_design_system", Description: "Get the default artifact design: rules plus an HTML starter that embeds the shared CSS."}, func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "get_design_system", Annotations: readOnly, Description: "Get the default artifact design: rules plus an HTML starter that embeds the shared CSS."}, func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 		css, e := fs.ReadFile(s.Web, "design-system.css")
 		if e != nil {
 			return nil, nil, fmt.Errorf("design system unavailable: %w", e)
