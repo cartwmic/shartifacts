@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,12 +70,9 @@ type Artifact struct {
 	// ArchivedAt is when it was archived, zero while it is in the library. Archived
 	// artifacts keep everything, but listings and search leave them out unless asked, and
 	// only they can be deleted in bulk.
-	ArchivedAt time.Time `json:"archived_at,omitzero"`
-	// Source is where an agent made it: the machine (origin) and the agent thread. It is
-	// set once, when the page is created, and nothing changes it later; nil for pages made
-	// any other way, and for those made before it existed.
-	Source    *Source    `json:"source"`
-	Revisions []Revision `json:"revisions"`
+	ArchivedAt time.Time  `json:"archived_at,omitzero"`
+	Source     *Source    `json:"source"`
+	Revisions  []Revision `json:"revisions"`
 }
 
 // Source says which machine and which agent thread created a page.
@@ -126,9 +124,7 @@ type Input struct {
 	// Capabilities replaces the declared capabilities when present; JSON null clears them.
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 	// Owner is set by the server from the person creating it, never by the client.
-	Owner string `json:"-"`
-	// Source is set by the server from the agent connection that creates the page, never by
-	// the client, and is read only when creating: an update cannot change it.
+	Owner       string  `json:"-"`
 	Source      *Source `json:"-"`
 	BaseVersion int     `json:"base_version,omitempty"`
 }
@@ -470,6 +466,7 @@ func (s *Store) loadWriterReceipts() error {
 			return errors.New("each receipt needs id, origin and thread")
 		}
 		if old, ok := s.receipts[record.ID]; ok && old != record.Source {
+			log.Printf("action=writer_receipt outcome=conflict page=%q", record.ID)
 			s.receipts[record.ID] = Source{}
 		} else {
 			s.receipts[record.ID] = record.Source
@@ -482,7 +479,7 @@ func (s *Store) source(a Artifact) *Source {
 	if a.Source != nil {
 		src := *a.Source
 		src.Thread = WriterThread(src.Thread)
-		if src.Thread != "" || src.Origin != receipt.Origin {
+		if src.Thread != "" || (src.Origin != "" && src.Origin != receipt.Origin) {
 			return &src
 		}
 	}

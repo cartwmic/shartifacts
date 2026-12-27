@@ -9,7 +9,7 @@
 ### Added
 
 - **Agents in plan mode can read pages without a question** ([docs/agents.md](docs/agents.md#tools)). The five tools that only look things up are marked read-only, so a client that asks a person before a tool writes no longer asks for them.
-- **Pages record where an agent made them** ([docs/http-api.md](docs/http-api.md#page-source), [docs/agents.md](docs/agents.md)). A page created through `/mcp` stores `source` `{origin, thread}` from the `X-Origin` and `X-Thread` headers, set once and never changed. `GET /api/artifacts` shows it and filters with `?origin=` and `?no_source=1`; the MCP list and search tools include it. `SHARTIFACTS_REQUIRE_SOURCE=true` refuses agent-made pages without both headers; library creates and uploads are never refused.
+- **Pages keep their original writer** ([HTTP API](docs/http-api.md#page-source), [agent tools](docs/agents.md#where-a-page-came-from)). The server reads the origin and conversation on HTTP and tool creates. Clients without a thread header can pass `writer_thread` on `create_artifact`. Strict mode also checks agents using tokens. A private file of creation receipts can identify older pages without changing their contents. Public shares omit the writer.
 
 ## 2026.11.08
 

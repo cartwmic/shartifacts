@@ -50,9 +50,10 @@ func TestWriterReceipts(t *testing.T) {
 	}
 	known, missing, conflict, old := page(&Source{"personal", "original"}), page(nil), page(nil), page(nil)
 	placeholder := page(&Source{"work", "none"})
+	partial, same := page(&Source{"", "none"}), page(&Source{"personal", "none"})
 	path := filepath.Join(dir, "writer-receipts.jsonl")
 	lines := ""
-	for _, id := range []string{known, conflict, old, old, placeholder} {
+	for _, id := range []string{known, conflict, old, old, placeholder, partial, same} {
 		lines += `{"id":"` + id + `","origin":"personal","thread":"first"}` + "\n"
 	}
 	lines += `{"id":"` + conflict + `","origin":"personal","thread":"other"}` + "\n"
@@ -70,7 +71,7 @@ func TestWriterReceipts(t *testing.T) {
 		}
 		for _, src := range []*Source{a.Source, item.Source} {
 			switch item.ID {
-			case old:
+			case old, partial, same:
 				if src == nil || *src != (Source{"personal", "first"}) {
 					t.Fatal("lost receipt", src)
 				}

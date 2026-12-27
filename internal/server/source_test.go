@@ -345,3 +345,90 @@ func TestUpdateCannotCreate(t *testing.T) {
 		t.Fatal(res)
 	}
 }
+
+func TestWriterRequiredForAgentToken(t *testing.T) {
+	s, h := signInServer(t)
+	s.RequireSource = true
+	owner := cookieOf(t, call(h, "PUT", "/api/auth/password", `{"password":"example passphrase"}`))
+	token, _, err := s.Auth.NewToken("writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"title":"Page","kind":"markdown","content":"Body"}`
+	for _, headers := range [][]string{nil, {"X-Thread", " ", "X-Origin", " "}} {
+		w := call(h, "POST", "/api/artifacts", body, append([]string{"Authorization", "Bearer " + token}, headers...)...)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "X-Thread") {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if len(s.Store.List(store.IncludeArchived)) != 0 {
+		t.Fatal("unattributed agent page saved")
+	}
+	w := call(h, "POST", "/api/artifacts", body, "Authorization", "Bearer "+token, "X-Origin", "personal", "X-Thread", "example")
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body)
+	}
+	w = call(h, "POST", "/api/artifacts", body, "Cookie", owner)
+	if w.Code != 201 || w.Header().Get("X-Writer-Status") != "unknown" {
+		t.Fatal(w.Code, w.Header())
+	}
+}
+
+func TestWriterAbsentOnLegacyAndManualPages(t *testing.T) {
+	h := sourceServer(t, true)
+	for _, headers := range [][]string{nil, {"X-Thread", "shartifact-publish"}} {
+		w := call(h, "POST", "/api/artifacts", `{"title":"Page","kind":"markdown","content":"Body"}`, headers...)
+		if w.Code != 201 || w.Header().Get("X-Writer-Status") != "unknown" || !strings.Contains(w.Body.String(), `"source":null`) {
+			t.Errorf("unknown writer: %d %v %s", w.Code, w.Header(), w.Body)
+		}
+	}
+}
+
+func TestWriterAfterEditAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	open := func() http.Handler {
+		st, err := store.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &Server{Store: st, Web: testWeb(), RequireSource: true, ShareOrigin: "https://share.example.com"}
+		return s.Handler()
+	}
+	h := open()
+	w := call(h, "POST", "/api/artifacts", `{"title":"Page","kind":"markdown","content":"Body"}`, "X-Origin", "personal", "X-Thread", "first-writer")
+	if w.Code != 201 {
+		t.Fatal(w.Body)
+	}
+	api := decodeBody(t, w)["id"].(string)
+	res := mcpAs(t, h, map[string]string{"X-Origin": "personal"}, "create_artifact", map[string]any{"title": "Page", "kind": "markdown", "content": "Body", "writer_thread": "second-writer"})
+	if res["isError"] == true {
+		t.Fatal(res)
+	}
+	toolID := res["structuredContent"].(map[string]any)["id"].(string)
+	writers := map[string]string{api: "first-writer", toolID: "second-writer"}
+	for id := range writers {
+		w = call(h, "PUT", "/api/artifacts/"+id, `{"base_version":1,"content":"Edited"}`, "X-Origin", "personal", "X-Thread", "editor")
+		if w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	}
+	h = open()
+	for id, writer := range writers {
+		w = request(h, "GET", "/api/artifacts/"+id, "")
+		var a store.Artifact
+		if json.Unmarshal(w.Body.Bytes(), &a) != nil || len(a.Revisions) != 2 || a.Source == nil || a.Source.Thread != writer {
+			t.Fatal(w.Body)
+		}
+		w = request(h, "POST", "/api/artifacts/"+id+"/shares", `{"version":0}`)
+		if w.Code != 201 {
+			t.Fatal(w.Code, w.Body)
+		}
+		token := decodeBody(t, w)["token"].(string)
+		for _, end := range []string{"/meta", "/preview"} {
+			w = call(h, "GET", "https://share.example.com/s/"+token+end, "")
+			if w.Code != 200 || strings.Contains(w.Body.String(), writer) {
+				t.Fatal(w.Code, w.Body)
+			}
+		}
+	}
+}

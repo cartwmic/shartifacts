@@ -205,8 +205,9 @@ func (s *Server) build() http.Handler {
 			return
 		}
 		in.Owner = s.viewerID(r)
-		if headers := sourceOf(r); headers != (sourceHeaders{}) {
-			source, err := s.sourceForCreate(headers, "")
+		headers := sourceOf(r)
+		if agentName(r) != "" || headers.Origin != "" || store.WriterThread(headers.Thread) != "" {
+			source, err := s.sourceForCreate(headers, "", "POST /api/artifacts")
 			if err != nil {
 				respond(w, 400, nil, err)
 				return
@@ -214,6 +215,10 @@ func (s *Server) build() http.Handler {
 			in.Source = source
 		}
 		a, e := s.Store.Save("", in)
+		if e == nil && (a.Source == nil || a.Source.Thread == "") {
+			w.Header().Set("X-Writer-Status", "unknown")
+			log.Printf("route=POST /api/artifacts outcome=created writer=unknown page=%s", a.ID)
+		}
 		respond(w, 201, a, e)
 	})
 	mux.HandleFunc("GET /api/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) {

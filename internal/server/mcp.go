@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -299,7 +300,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		}{a, s.errors.forVersion(a.ID, version)}, nil
 	})
 	type CreateInput struct {
-		WriterThread string   `json:"writer_thread,omitempty" jsonschema:"The creating conversation ID when the connection cannot send X-Thread. Omit when supplied by the connection. Never guess."`
+		WriterThread string   `json:"writer_thread,omitempty" jsonschema:"When the connection cannot send X-Thread, use the current conversation ID (T3CODE_THREAD_ID in T3). Never guess or use a provider session ID."`
 		Title        string   `json:"title"`
 		Kind         string   `json:"kind"`
 		Content      string   `json:"content"`
@@ -317,7 +318,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		for p, body := range in.Files {
 			files[p] = &body
 		}
-		source, e := s.sourceForCreate(src, in.WriterThread)
+		source, e := s.sourceForCreate(src, in.WriterThread, "create_artifact")
 		if e != nil {
 			return nil, nil, e
 		}
@@ -367,6 +368,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 			return nil, out, nil
 		}
 		if in.ID == "" {
+			log.Print("route=update_artifact outcome=refused reason=missing_id")
 			return nil, nil, errors.New("update_artifact needs an id; use create_artifact for a new page")
 		}
 		// Sharing is not a revision either.
