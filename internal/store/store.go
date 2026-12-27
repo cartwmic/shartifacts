@@ -26,6 +26,8 @@ var ErrConflict = errors.New("artifact changed: reload the latest version before
 // ErrNotArchived refuses to delete an artifact in bulk while it is still in the library.
 var ErrNotArchived = errors.New("artifact is not archived: archive it first, or delete it on its own with confirmation")
 
+var ErrContentTooLarge = errors.New("content exceeds 2 MiB")
+
 const MaxContent = 2 << 20
 
 // A revision's supporting files: text served beside its page by relative path.
@@ -72,6 +74,7 @@ type Artifact struct {
 	// only they can be deleted in bulk.
 	ArchivedAt time.Time  `json:"archived_at,omitzero"`
 	Source     *Source    `json:"source"`
+	Sender     string     `json:"sender,omitempty"`
 	Revisions  []Revision `json:"revisions"`
 }
 
@@ -102,6 +105,7 @@ type Summary struct {
 	Pinned      bool      `json:"pinned,omitempty"`
 	ArchivedAt  time.Time `json:"archived_at,omitzero"`
 	Source      *Source   `json:"source"`
+	Sender      string    `json:"sender,omitempty"`
 	// OpenComments counts unresolved comment threads; Comments counts every comment.
 	OpenComments int `json:"open_comments,omitempty"`
 	Comments     int `json:"comments,omitempty"`
@@ -126,6 +130,7 @@ type Input struct {
 	// Owner is set by the server from the person creating it, never by the client.
 	Owner       string  `json:"-"`
 	Source      *Source `json:"-"`
+	Sender      string  `json:"-"`
 	BaseVersion int     `json:"base_version,omitempty"`
 }
 
@@ -328,7 +333,7 @@ func validate(in Input) error {
 		return errors.New("kind must be html, react, markdown, slides, svg, mermaid, code, or file")
 	}
 	if len(in.Content) > MaxContent {
-		return errors.New("content exceeds 2 MiB")
+		return ErrContentTooLarge
 	}
 	if in.Kind == FileKind {
 		if _, err := ParseFileRef(in.Content); err != nil {
@@ -437,7 +442,7 @@ func (s *Store) List(f ArchiveFilter) []Summary {
 func (s *Store) summary(a Artifact) Summary {
 	r := a.Revisions[len(a.Revisions)-1]
 	return Summary{ID: a.ID, Title: r.Title, Kind: r.Kind, Version: r.Version, CreatedAt: a.CreatedAt, UpdatedAt: r.CreatedAt,
-		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
+		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), Sender: a.Sender, OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
 }
 
 func (s *Store) loadWriterReceipts() error {
@@ -631,6 +636,7 @@ func (s *Store) save(id string, in Input) (Artifact, error) {
 	if len(a.Revisions) == 1 {
 		a.Owner = in.Owner
 		a.Source = in.Source
+		a.Sender = in.Sender
 	}
 	return s.write(a)
 }
