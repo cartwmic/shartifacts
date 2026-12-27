@@ -87,15 +87,13 @@ Both `create_artifact` and `POST /api/artifacts` take `X-Origin` (machine) and `
 
 `GET /api/artifacts` and `GET /api/artifacts/{id}` return `source`; the MCP `list_artifacts` and `search_artifacts` tools include it for each page. Filter the list with `?origin=NAME` or `?no_source=1`.
 
-A missing writer never prevents publication. A null source or an empty thread means “writer not given”. For these pages, the private list and page data include `sender` when known. This is the agent token label, the legacy publisher name, the address reported by the proxy in `X-Real-IP`, or the peer address. It describes the request and grants no access. A public share omits the source and sender.
+A missing writer never prevents publication. A null source or an empty thread means “writer not given”. The page, lists, agent responses and shared links omit sender details.
 
-Count pages without a writer in the last seven days by sender, including archived pages. Set `BASE` to the private workspace URL.
+To find publishers that still need updating, the server keeps a private log outside the page directory. Each successful create without a writer adds just the token label, legacy publisher name or client address as a JSON string. A proxy address can identify several clients. Each entry expires after seven days. A normal shutdown clears the directory, so the count covers at most seven days since startup. The startup log gives the temporary directory. Set `DIR` to that directory on the server and run this command to count pages by sender.
 
 ```sh
-curl -fsS "$BASE/api/artifacts?archived=include" |
-  jq 'now as $end | map(select((.source.thread // "") == "" and
-    (.created_at | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601 | . >= ($end - 7*86400) and . <= $end))
-    | .sender // "unknown") | group_by(.) | map({sender: .[0], pages: length})'
+find "$DIR" -type f -name '*.json' -exec cat {} + |
+  jq -s 'group_by(.) | map({sender: .[0], pages: length})'
 ```
 
 For older pages, put verified creation receipts in `writer-receipts.jsonl` in the private data directory before starting the server. Each line looks like `{"id":"0123456789ab","origin":"personal","thread":"t-1"}`. Use only successful creation results with the exact page ID and originating conversation. A shared link alone is insufficient. The server ignores conflicting receipts, keeps any recorded writer and never changes a recorded machine. A malformed file stops startup. Moving the file aside and restarting removes the recovered associations without changing page files or revisions.

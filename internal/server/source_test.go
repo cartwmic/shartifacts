@@ -7,8 +7,12 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/LaneBirmingham/shartifacts/internal/store"
 )
@@ -341,10 +345,10 @@ func TestWriterAfterEditAndRestart(t *testing.T) {
 			t.Fatal(w.Body)
 		}
 		if id == manual {
-			if a.Source != nil || a.Sender != "192.168.1.20" {
+			if a.Source != nil || strings.Contains(w.Body.String(), "192.168.1.20") {
 				t.Fatal(w.Body)
 			}
-		} else if a.Source == nil || a.Source.Thread != writer || a.Sender != "" {
+		} else if a.Source == nil || a.Source.Thread != writer {
 			t.Fatal(w.Body)
 		}
 		w = request(h, "POST", "/api/artifacts/"+id+"/shares", `{"version":0}`)
@@ -392,27 +396,62 @@ func TestWriterWhenSaveFails(t *testing.T) {
 	}
 }
 
-func TestWriterMissingKeepsSender(t *testing.T) {
-	h := sourceServer(t)
-	const body = `{"title":"Page","kind":"markdown","content":"Body"}`
-	for _, tc := range []struct {
-		headers []string
-		sender  string
-	}{
-		{nil, "192.168.1.9"},
-		{[]string{"X-Shartifacts-Viewer", "owner", "X-Real-IP", "192.168.1.20"}, "192.168.1.20"},
-		{[]string{"X-Thread", "shartifact-publish"}, "shartifact-publish"},
-	} {
-		w := call(h, "POST", "/api/artifacts", body, tc.headers...)
-		m := decodeBody(t, w)
-		if w.Code != 201 || m["source"] != nil || m["sender"] != tc.sender {
-			t.Errorf("missing writer: %d %s", w.Code, w.Body)
+func TestWriterMissingPrivateLog(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	h := (&Server{Store: st, Web: testWeb(), SenderLogDir: dir}).Handler()
+	const body = `{"title":"Example","kind":"markdown","content":"Body"}`
+	for _, headers := range [][]string{nil, {"X-Shartifacts-Viewer", "owner", "X-Real-IP", "192.168.1.20"}, {"X-Thread", "shartifact-publish"}} {
+		w := call(h, "POST", "/api/artifacts", body, headers...)
+		if w.Code != 201 || decodeBody(t, w)["source"] != nil {
+			t.Fatal(w.Code, w.Body)
 		}
 	}
-	id := agentPage(t, h, nil, "Tool")
-	if got := decodeBody(t, request(h, "GET", "/api/artifacts/"+id, "")); got["source"] != nil || got["sender"] != "192.168.1.9" {
-		t.Fatal(got)
+	agentPage(t, h, nil, "Tool")
+	agentPage(t, h, hdr, "Known")
+	if w := call(h, "POST", "/api/artifacts", `{}`); w.Code != 400 {
+		t.Fatal(w.Code)
 	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		var sender string
+		if err != nil || json.Unmarshal(data, &sender) != nil {
+			t.Fatal("invalid private log", err)
+		}
+		counts[sender]++
+	}
+	if len(files) != 4 || counts["192.168.1.9"] != 2 || counts["192.168.1.20"] != 1 || counts["shartifact-publish"] != 1 {
+		t.Fatal(counts)
+	}
+}
+
+func TestSenderLogExpires(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		logMissingWriter(dir, "first")
+		time.Sleep(24 * time.Hour)
+		logMissingWriter(dir, "second")
+		time.Sleep(6 * 24 * time.Hour)
+		synctest.Wait()
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 1 {
+			t.Fatal("expected only the newer sender", files, err)
+		}
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if files, err = os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Fatal("sender retained", files, err)
+		}
+	})
 }
 
 func TestWriterMissingFromAgentToken(t *testing.T) {
@@ -423,7 +462,29 @@ func TestWriterMissingFromAgentToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := call(h, "POST", "/api/artifacts", `{"title":"Example","kind":"markdown","content":"Body"}`, "Authorization", "Bearer "+token)
-	if w.Code != 201 || decodeBody(t, w)["sender"] != "report" || strings.Contains(w.Body.String(), token) {
-		t.Fatal("expected only the token label as sender", w.Code)
+	if w.Code != 201 || strings.Contains(w.Body.String(), "report") || strings.Contains(w.Body.String(), token) {
+		t.Fatal("unexpected private sender in response", w.Code)
+	}
+}
+
+func TestSenderNeverInPageData(t *testing.T) {
+	h := sourceServer(t)
+	const addr = "192.168.1.20"
+	w := call(h, "POST", "/api/artifacts", `{"title":"Manual","kind":"markdown","content":"Body"}`, "X-Real-IP", addr)
+	if w.Code != 201 {
+		t.Fatal(w.Code)
+	}
+	id := decodeBody(t, w)["id"].(string)
+	for path, data := range map[string]string{
+		"create":           w.Body.String(),
+		"page":             request(h, "GET", "/api/artifacts/"+id, "").Body.String(),
+		"list":             request(h, "GET", "/api/artifacts", "").Body.String(),
+		"get_artifact":     fmt.Sprint(mcpAs(t, h, nil, "get_artifact", map[string]any{"id": id})),
+		"list_artifacts":   fmt.Sprint(mcpAs(t, h, nil, "list_artifacts", map[string]any{})),
+		"search_artifacts": fmt.Sprint(mcpAs(t, h, nil, "search_artifacts", map[string]any{"query": "Manual"})),
+	} {
+		if !strings.Contains(data, id) || strings.Contains(data, addr) || strings.Contains(data, "sender") {
+			t.Errorf("%s missing page or exposed sender", path)
+		}
 	}
 }

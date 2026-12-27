@@ -2,11 +2,13 @@ package server
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,9 +45,6 @@ func (s *Server) createPage(route string, h sourceHeaders, writer string, in sto
 	if h.Origin != "" || thread != "" {
 		in.Source = &store.Source{Origin: h.Origin, Thread: thread}
 	}
-	if thread == "" {
-		in.Sender = h.Sender
-	}
 	a, err := s.Store.Save("", in)
 	if err != nil {
 		reason := "invalid_page"
@@ -64,7 +63,26 @@ func (s *Server) createPage(route string, h sourceHeaders, writer string, in sto
 	status := "unknown"
 	if thread != "" {
 		status = "recorded"
+	} else if s.SenderLogDir != "" {
+		logMissingWriter(s.SenderLogDir, h.Sender)
 	}
 	log.Printf("action=create_page route=%s outcome=created request=%s duration_us=%d writer=%s page=%s", route, request, time.Since(start).Microseconds(), status, a.ID)
 	return a, nil
+}
+
+func logMissingWriter(dir, sender string) {
+	if sender == "" {
+		sender = "unknown"
+	}
+	line, _ := json.Marshal(sender)
+	path := filepath.Join(dir, rand.Text()+".json")
+	if err := os.WriteFile(path, append(line, '\n'), 0600); err != nil {
+		log.Printf("action=log_missing_writer outcome=write_failed error=%q", err)
+		return
+	}
+	time.AfterFunc(7*24*time.Hour, func() {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("action=log_missing_writer outcome=expire_failed error=%q", err)
+		}
+	})
 }

@@ -64,6 +64,7 @@ type Server struct {
 	Auth *auth.Store
 	// NoChunkUpload hides begin_media_upload/upload_media_chunk (shell agents use the curl upload).
 	NoChunkUpload bool
+	SenderLogDir  string
 	// Claude answers window.claude.complete and the sample capability; nil leaves it off.
 	Claude *Claude
 	// Connectors are the MCP servers the mcp capability reaches.

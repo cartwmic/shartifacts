@@ -74,7 +74,6 @@ type Artifact struct {
 	// only they can be deleted in bulk.
 	ArchivedAt time.Time  `json:"archived_at,omitzero"`
 	Source     *Source    `json:"source"`
-	Sender     string     `json:"sender,omitempty"`
 	Revisions  []Revision `json:"revisions"`
 }
 
@@ -105,7 +104,6 @@ type Summary struct {
 	Pinned      bool      `json:"pinned,omitempty"`
 	ArchivedAt  time.Time `json:"archived_at,omitzero"`
 	Source      *Source   `json:"source"`
-	Sender      string    `json:"sender,omitempty"`
 	// OpenComments counts unresolved comment threads; Comments counts every comment.
 	OpenComments int `json:"open_comments,omitempty"`
 	Comments     int `json:"comments,omitempty"`
@@ -130,7 +128,6 @@ type Input struct {
 	// Owner is set by the server from the person creating it, never by the client.
 	Owner       string  `json:"-"`
 	Source      *Source `json:"-"`
-	Sender      string  `json:"-"`
 	BaseVersion int     `json:"base_version,omitempty"`
 }
 
@@ -442,7 +439,7 @@ func (s *Store) List(f ArchiveFilter) []Summary {
 func (s *Store) summary(a Artifact) Summary {
 	r := a.Revisions[len(a.Revisions)-1]
 	return Summary{ID: a.ID, Title: r.Title, Kind: r.Kind, Version: r.Version, CreatedAt: a.CreatedAt, UpdatedAt: r.CreatedAt,
-		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), Sender: a.Sender, OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
+		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
 }
 
 func (s *Store) loadWriterReceipts() error {
@@ -636,7 +633,6 @@ func (s *Store) save(id string, in Input) (Artifact, error) {
 	if len(a.Revisions) == 1 {
 		a.Owner = in.Owner
 		a.Source = in.Source
-		a.Sender = in.Sender
 	}
 	return s.write(a)
 }
