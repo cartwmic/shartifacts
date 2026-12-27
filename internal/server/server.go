@@ -64,7 +64,6 @@ type Server struct {
 	Auth *auth.Store
 	// NoChunkUpload hides begin_media_upload/upload_media_chunk (shell agents use the curl upload).
 	NoChunkUpload bool
-	// RequireSource refuses create_artifact calls that lack X-Origin or X-Thread (mcp.go).
 	RequireSource bool
 	// Claude answers window.claude.complete and the sample capability; nil leaves it off.
 	Claude *Claude
@@ -206,6 +205,14 @@ func (s *Server) build() http.Handler {
 			return
 		}
 		in.Owner = s.viewerID(r)
+		if headers := sourceOf(r); headers != (sourceHeaders{}) {
+			source, err := s.sourceForCreate(headers, "")
+			if err != nil {
+				respond(w, 400, nil, err)
+				return
+			}
+			in.Source = source
+		}
 		a, e := s.Store.Save("", in)
 		respond(w, 201, a, e)
 	})

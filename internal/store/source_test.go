@@ -34,3 +34,74 @@ func TestSourceMigration(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 }
+
+func TestWriterReceipts(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := func(src *Source) string {
+		a, err := s.Save("", Input{Title: "Title", Kind: "markdown", Content: "Text", Source: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	known, missing, conflict, old := page(&Source{"personal", "original"}), page(nil), page(nil), page(nil)
+	placeholder := page(&Source{"work", "none"})
+	path := filepath.Join(dir, "writer-receipts.jsonl")
+	lines := ""
+	for _, id := range []string{known, conflict, old, old, placeholder} {
+		lines += `{"id":"` + id + `","origin":"personal","thread":"first"}` + "\n"
+	}
+	lines += `{"id":"` + conflict + `","origin":"personal","thread":"other"}` + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range s.List(IncludeArchived) {
+		a, err := s.Get(item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, src := range []*Source{a.Source, item.Source} {
+			switch item.ID {
+			case old:
+				if src == nil || *src != (Source{"personal", "first"}) {
+					t.Fatal("lost receipt", src)
+				}
+			case known:
+				if src == nil || src.Thread != "original" {
+					t.Fatal("overrode original", src)
+				}
+			case placeholder:
+				if src == nil || *src != (Source{"work", ""}) {
+					t.Fatal("changed origin", src)
+				}
+			case missing, conflict:
+				if src != nil {
+					t.Fatal("guessed writer", src)
+				}
+			}
+		}
+	}
+	a, err := s.Save(old, Input{Content: "edit", BaseVersion: 1})
+	if err != nil || a.Source == nil || a.Source.Thread != "first" {
+		t.Fatal(err, a.Source)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err = s.Get(old)
+	if err != nil || a.Source != nil || len(a.Revisions) != 2 {
+		t.Fatal("receipt rollback changed history", err, a.Source)
+	}
+}

@@ -295,3 +295,53 @@ func TestListByOrigin(t *testing.T) {
 		t.Fatalf("page seen with its source %d times, want 2 (list and search)", seen)
 	}
 }
+
+func TestWriterOnAPICreate(t *testing.T) {
+	h := sourceServer(t, true)
+	for _, thread := range []string{"one", "two", "none", "shartifact-publish", "${env:T3CODE_THREAD_ID}"} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/artifacts", strings.NewReader(`{"title":"Page","kind":"markdown","content":"Body"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Origin", "personal")
+		r.Header.Set("X-Thread", thread)
+		r.RemoteAddr = "192.168.1.9:2"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if thread != "one" && thread != "two" {
+			if w.Code != 400 {
+				t.Errorf("placeholder %q: status %d", thread, w.Code)
+			}
+			continue
+		}
+		var a store.Artifact
+		if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &a) != nil || a.Source == nil || a.Source.Thread != thread || a.Source.Origin != "personal" {
+			t.Errorf("wrong source for %s: %s", thread, w.Body)
+		}
+	}
+	if got := listed(t, h, ""); len(got) != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestWriterOnToolCreate(t *testing.T) {
+	h := sourceServer(t, true)
+	args := map[string]any{"title": "T", "kind": "markdown", "content": "x", "writer_thread": "one"}
+	res := mcpAs(t, h, map[string]string{"X-Origin": "personal"}, "create_artifact", args)
+	if res["isError"] == true {
+		t.Fatal(res)
+	}
+	id := res["structuredContent"].(map[string]any)["id"].(string)
+	if listed(t, h, "")[id]["thread"] != "one" {
+		t.Fatal("missing writer")
+	}
+	if mcpAs(t, h, hdr, "create_artifact", args)["isError"] != true {
+		t.Fatal("conflicting writers accepted")
+	}
+}
+
+func TestUpdateCannotCreate(t *testing.T) {
+	h := sourceServer(t, true)
+	res := mcpAs(t, h, nil, "update_artifact", map[string]any{"title": "T", "kind": "markdown", "content": "x"})
+	if res["isError"] != true || len(listed(t, h, "")) != 0 {
+		t.Fatal(res)
+	}
+}

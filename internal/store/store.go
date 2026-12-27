@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,6 +82,15 @@ type Source struct {
 	Origin string `json:"origin"`
 	Thread string `json:"thread"`
 }
+
+func WriterThread(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "none" || value == "shartifact-publish" || strings.Contains(value, "${") || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return value
+}
+
 type Summary struct {
 	ID          string    `json:"id"`
 	Title       string    `json:"title"`
@@ -205,10 +215,11 @@ type Store struct {
 	// DefaultKeepVersions). Set it before serving.
 	KeepVersions int
 
-	mu      sync.Mutex
-	dir     string
-	items   map[string]Artifact
-	uploads map[string]MediaUpload
+	mu       sync.Mutex
+	dir      string
+	items    map[string]Artifact
+	receipts map[string]Source
+	uploads  map[string]MediaUpload
 	// writing holds a lock per artifact, guarded by mu, that serializes the writes to that
 	// artifact's file. A save encodes and syncs the file holding only it, so a large
 	// artifact's history never holds up every other request behind mu. It is taken before
@@ -243,6 +254,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: dir, items: map[string]Artifact{}, writing: map[string]*sync.Mutex{}}
+	if err := s.loadWriterReceipts(); err != nil {
+		return nil, fmt.Errorf("read writer-receipts.jsonl: %w", err)
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
@@ -427,8 +441,57 @@ func (s *Store) List(f ArchiveFilter) []Summary {
 func (s *Store) summary(a Artifact) Summary {
 	r := a.Revisions[len(a.Revisions)-1]
 	return Summary{ID: a.ID, Title: r.Title, Kind: r.Kind, Version: r.Version, CreatedAt: a.CreatedAt, UpdatedAt: r.CreatedAt,
-		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: a.Source, OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
+		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
 }
+
+func (s *Store) loadWriterReceipts() error {
+	f, err := os.Open(filepath.Join(s.dir, "writer-receipts.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	s.receipts = make(map[string]Source)
+	dec := json.NewDecoder(f)
+	for {
+		var record struct {
+			ID string `json:"id"`
+			Source
+		}
+		if err := dec.Decode(&record); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		record.Thread = WriterThread(record.Thread)
+		if record.ID == "" || record.Thread == "" || strings.TrimSpace(record.Origin) == "" {
+			return errors.New("each receipt needs id, origin and thread")
+		}
+		if old, ok := s.receipts[record.ID]; ok && old != record.Source {
+			s.receipts[record.ID] = Source{}
+		} else {
+			s.receipts[record.ID] = record.Source
+		}
+	}
+}
+
+func (s *Store) source(a Artifact) *Source {
+	receipt := s.receipts[a.ID]
+	if a.Source != nil {
+		src := *a.Source
+		src.Thread = WriterThread(src.Thread)
+		if src.Thread != "" || src.Origin != receipt.Origin {
+			return &src
+		}
+	}
+	if receipt.Thread == "" {
+		return nil
+	}
+	return &receipt
+}
+
 func (s *Store) Get(id string) (Artifact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -437,6 +500,7 @@ func (s *Store) Get(id string) (Artifact, error) {
 		return Artifact{}, ErrNotFound
 	}
 	a.Revisions = append([]Revision(nil), a.Revisions...)
+	a.Source = s.source(a)
 	return a, nil
 }
 func (s *Store) Save(id string, in Input) (Artifact, error) {
@@ -601,6 +665,7 @@ func (s *Store) SetArchived(id string, archived bool) (Artifact, error) {
 	if archived == !a.ArchivedAt.IsZero() {
 		unlock()
 		a.Revisions = append([]Revision(nil), a.Revisions...)
+		a.Source = s.source(a)
 		return a, nil
 	}
 	a.ArchivedAt = time.Time{}
@@ -643,6 +708,7 @@ func (s *Store) write(a Artifact) (Artifact, error) {
 	s.items[a.ID] = a
 	s.mu.Unlock()
 	a.Revisions = append([]Revision(nil), a.Revisions...)
+	a.Source = s.source(a)
 	return a, nil
 }
 
