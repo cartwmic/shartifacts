@@ -9,7 +9,7 @@
 ### Added
 
 - **Agents in plan mode can read pages without a question** ([docs/agents.md](docs/agents.md#tools)). The five tools that only look things up are marked read-only, so a client that asks a person before a tool writes no longer asks for them.
-- **Pages keep their original writer** ([HTTP API](docs/http-api.md#page-source), [agent tools](docs/agents.md#where-a-page-came-from)). The server reads the origin and conversation on HTTP and tool creates. Clients without a thread header can pass `writer_thread` on `create_artifact`. Strict mode also checks agents using tokens. A private file of creation receipts can identify older pages without changing their contents. Public shares omit the writer.
+- **Pages keep their original writer** ([HTTP API](docs/http-api.md#page-source), [agent tools](docs/agents.md#where-a-page-came-from)). The server reads the origin and conversation on HTTP and tool creates. Clients without a thread header can pass `writer_thread` on `create_artifact`. Strict mode checks scripts even without an agent token. Update publishers before upgrading. A private file of creation receipts can identify older pages without changing their contents. Public shares omit the writer.
 
 ## 2026.11.08
 

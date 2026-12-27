@@ -318,11 +318,7 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		for p, body := range in.Files {
 			files[p] = &body
 		}
-		source, e := s.sourceForCreate(src, in.WriterThread, "create_artifact")
-		if e != nil {
-			return nil, nil, e
-		}
-		a, e := s.Store.Save("", store.Input{Source: source, Title: in.Title, Kind: in.Kind, Content: in.Content, Files: files, Note: in.Note, Description: &in.Description, Icon: &in.Icon, Tags: &in.Tags, Capabilities: rawJSON(in.Capabilities)})
+		a, e := s.createPage("create_artifact", src, in.WriterThread, store.Input{Title: in.Title, Kind: in.Kind, Content: in.Content, Files: files, Note: in.Note, Description: &in.Description, Icon: &in.Icon, Tags: &in.Tags, Capabilities: rawJSON(in.Capabilities)})
 		if e != nil {
 			return nil, nil, e
 		}

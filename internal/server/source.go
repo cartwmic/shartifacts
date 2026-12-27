@@ -1,18 +1,44 @@
 package server
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/LaneBirmingham/shartifacts/internal/store"
 )
 
-type sourceHeaders struct{ Origin, Thread string }
+type sourceHeaders struct {
+	Origin, Thread      string
+	outsideConversation bool
+}
 
 func sourceOf(r *http.Request) sourceHeaders {
-	return sourceHeaders{strings.TrimSpace(r.Header.Get("X-Origin")), strings.TrimSpace(r.Header.Get("X-Thread"))}
+	return sourceHeaders{Origin: strings.TrimSpace(r.Header.Get("X-Origin")), Thread: strings.TrimSpace(r.Header.Get("X-Thread"))}
+}
+
+func (s *Server) createPage(route string, h sourceHeaders, writer string, in store.Input) (store.Artifact, error) {
+	start := time.Now()
+	request := rand.Text()
+	source, err := s.sourceForCreate(h, writer, route)
+	if err != nil {
+		log.Printf("action=create_page route=%s outcome=refused request=%s duration_us=%d reason=%q", route, request, time.Since(start).Microseconds(), err)
+		return store.Artifact{}, err
+	}
+	in.Source = source
+	a, err := s.Store.Save("", in)
+	outcome, status := "created", "unknown"
+	if err != nil {
+		outcome = "save_failed"
+	}
+	if source != nil && source.Thread != "" {
+		status = "recorded"
+	}
+	log.Printf("action=create_page route=%s outcome=%s request=%s duration_us=%d writer=%s page=%s", route, outcome, request, time.Since(start).Microseconds(), status, a.ID)
+	return a, err
 }
 
 func (s *Server) sourceForCreate(h sourceHeaders, writer, route string) (*store.Source, error) {
@@ -21,10 +47,9 @@ func (s *Server) sourceForCreate(h sourceHeaders, writer, route string) (*store.
 	if h.Thread == "" {
 		h.Thread = writer
 	} else if writer != "" && writer != h.Thread {
-		log.Printf("route=%s outcome=refused reason=writer_conflict", route)
 		return nil, fmt.Errorf("writer_thread conflicts with X-Thread: use the creating thread")
 	}
-	if s.RequireSource {
+	if s.RequireSource && !h.outsideConversation {
 		var missing []string
 		if h.Origin == "" {
 			missing = append(missing, "X-Origin")
@@ -33,8 +58,7 @@ func (s *Server) sourceForCreate(h sourceHeaders, writer, route string) (*store.
 			missing = append(missing, "X-Thread")
 		}
 		if len(missing) > 0 {
-			log.Printf("route=%s outcome=refused missing=%s", route, strings.Join(missing, ","))
-			help := "set X-Origin and X-Thread on the connection"
+			help := "set X-Origin to the machine label and X-Thread to the current T3CODE_THREAD_ID"
 			if route == "create_artifact" && h.Thread == "" {
 				help += " or pass the current T3CODE_THREAD_ID as writer_thread with X-Origin"
 			}

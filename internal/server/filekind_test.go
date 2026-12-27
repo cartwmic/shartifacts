@@ -43,7 +43,7 @@ func upload(t *testing.T, h http.Handler, typ, name string, body []byte) store.M
 
 func saveFile(t *testing.T, h http.Handler, title, url string) store.Artifact {
 	t.Helper()
-	w := request(h, "POST", "/api/artifacts", fmt.Sprintf(`{"title":%q,"kind":"file","content":%q}`, title, url))
+	w := call(h, "POST", "/api/artifacts", fmt.Sprintf(`{"title":%q,"kind":"file","content":%q}`, title, url), "X-Shartifacts-Viewer", "")
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
 	}

@@ -206,18 +206,12 @@ func (s *Server) build() http.Handler {
 		}
 		in.Owner = s.viewerID(r)
 		headers := sourceOf(r)
-		if agentName(r) != "" || headers.Origin != "" || store.WriterThread(headers.Thread) != "" {
-			source, err := s.sourceForCreate(headers, "", "POST /api/artifacts")
-			if err != nil {
-				respond(w, 400, nil, err)
-				return
-			}
-			in.Source = source
+		if agentName(r) == "" && headers.Origin == "" && headers.Thread == "" {
+			headers.outsideConversation = r.Header.Values("X-Shartifacts-Viewer") != nil || r.Header.Get("X-Writer-Status") == "none"
 		}
-		a, e := s.Store.Save("", in)
+		a, e := s.createPage("api", headers, "", in)
 		if e == nil && (a.Source == nil || a.Source.Thread == "") {
 			w.Header().Set("X-Writer-Status", "unknown")
-			log.Printf("route=POST /api/artifacts outcome=created writer=unknown page=%s", a.ID)
 		}
 		respond(w, 201, a, e)
 	})

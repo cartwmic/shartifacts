@@ -42,7 +42,7 @@ A new password signs every browser out but keeps agent tokens, and `set-password
 | `SHARTIFACTS_CLAUDE_MODEL` | `-claude-model` | `claude-opus-5-5` | The model behind those calls. |
 | `SHARTIFACTS_CONNECTORS` | `-connectors` | | A JSON file of MCP servers that artifacts may call through `claude.use("mcp")`. See [claude-compatibility.md](claude-compatibility.md#connectors). |
 | `SHARTIFACTS_NO_CHUNK_UPLOAD` | `-no-chunk-upload` | `false` | Hides the base64 upload tools from agents, which saves their context when every agent can run `curl`. |
-| `SHARTIFACTS_REQUIRE_SOURCE` | `-require-source` | `false` | Requires an origin and thread for `create_artifact`, agent tokens and API creates declaring a source. Manual pages without a source have an unknown writer. See [http-api.md](http-api.md#page-source). |
+| `SHARTIFACTS_REQUIRE_SOURCE` | `-require-source` | `false` | Requires an origin and thread for tools and scripts. The library and explicit publishes outside a conversation record an unknown writer. See [http-api.md](http-api.md#page-source). |
 
 ## Apps
 

@@ -192,8 +192,8 @@ func TestStoreSourceSetOnceOnCreate(t *testing.T) {
 
 func TestRequireSource(t *testing.T) {
 	var logs bytes.Buffer
-	log.SetOutput(&logs)
 	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
 	h := sourceServer(t, true)
 	for _, tc := range []struct {
 		name    string
@@ -235,7 +235,7 @@ func TestRequireSource(t *testing.T) {
 
 func TestRequireSourceLibraryUnaffected(t *testing.T) {
 	h := sourceServer(t, true)
-	w := request(h, "POST", "/api/artifacts", `{"title":"Mine","kind":"markdown","content":"x"}`)
+	w := call(h, "POST", "/api/artifacts", `{"title":"Mine","kind":"markdown","content":"x"}`, "X-Shartifacts-Viewer", "")
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -355,7 +355,7 @@ func TestWriterRequiredForAgentToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = `{"title":"Page","kind":"markdown","content":"Body"}`
-	for _, headers := range [][]string{nil, {"X-Thread", " ", "X-Origin", " "}} {
+	for _, headers := range [][]string{nil, {"X-Thread", " ", "X-Origin", " "}, {"X-Shartifacts-Viewer", ""}, {"X-Writer-Status", "none"}} {
 		w := call(h, "POST", "/api/artifacts", body, append([]string{"Authorization", "Bearer " + token}, headers...)...)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "X-Thread") {
 			t.Fatal(w.Code, w.Body)
@@ -368,15 +368,15 @@ func TestWriterRequiredForAgentToken(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body)
 	}
-	w = call(h, "POST", "/api/artifacts", body, "Cookie", owner)
+	w = call(h, "POST", "/api/artifacts", body, "Cookie", owner, "X-Shartifacts-Viewer", "")
 	if w.Code != 201 || w.Header().Get("X-Writer-Status") != "unknown" {
 		t.Fatal(w.Code, w.Header())
 	}
 }
 
-func TestWriterAbsentOnLegacyAndManualPages(t *testing.T) {
+func TestWriterAbsentOutsideConversations(t *testing.T) {
 	h := sourceServer(t, true)
-	for _, headers := range [][]string{nil, {"X-Thread", "shartifact-publish"}} {
+	for _, headers := range [][]string{{"X-Shartifacts-Viewer", "reader"}, {"X-Shartifacts-Viewer", ""}, {"X-Writer-Status", "none"}} {
 		w := call(h, "POST", "/api/artifacts", `{"title":"Page","kind":"markdown","content":"Body"}`, headers...)
 		if w.Code != 201 || w.Header().Get("X-Writer-Status") != "unknown" || !strings.Contains(w.Body.String(), `"source":null`) {
 			t.Errorf("unknown writer: %d %v %s", w.Code, w.Header(), w.Body)
@@ -430,5 +430,38 @@ func TestWriterAfterEditAndRestart(t *testing.T) {
 				t.Fatal(w.Code, w.Body)
 			}
 		}
+	}
+}
+
+func TestWriterRequiredForScript(t *testing.T) {
+	h := sourceServer(t, true)
+	const body = `{"title":"Page","kind":"markdown","content":"Body"}`
+	for _, headers := range [][]string{nil, {"X-Thread", " "}, {"X-Thread", "none"}, {"X-Thread", "shartifact-publish"}, {"X-Thread", "${env:T3CODE_THREAD_ID}"}} {
+		w := call(h, "POST", "/api/artifacts", body, headers...)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "X-Origin") || !strings.Contains(w.Body.String(), "X-Thread") {
+			t.Errorf("unidentified script: %d %s", w.Code, w.Body)
+		}
+	}
+	if got := listed(t, h, ""); len(got) != 0 {
+		t.Errorf("saved %d unidentified pages", len(got))
+	}
+}
+
+func TestWriterCreateLog(t *testing.T) {
+	h := sourceServer(t, true)
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	const body = `{"title":"Page","kind":"markdown","content":"SecretBody"}`
+	call(h, "POST", "/api/artifacts", body)
+	call(h, "POST", "/api/artifacts", body, "X-Origin", "personal", "X-Thread", "SecretThread")
+	agentPage(t, h, hdr, "SecretTitle")
+	for _, want := range []string{"route=api outcome=refused", "route=api outcome=created", "route=create_artifact outcome=created"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("missing %q in %s", want, &logs)
+		}
+	}
+	if strings.Count(logs.String(), "duration_us=") != 3 || strings.Count(logs.String(), "request=") != 3 || strings.Contains(logs.String(), "Secret") {
+		t.Fatal(logs.String())
 	}
 }
