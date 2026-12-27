@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +25,8 @@ var ErrConflict = errors.New("artifact changed: reload the latest version before
 
 // ErrNotArchived refuses to delete an artifact in bulk while it is still in the library.
 var ErrNotArchived = errors.New("artifact is not archived: archive it first, or delete it on its own with confirmation")
+
+var ErrContentTooLarge = errors.New("content exceeds 2 MiB")
 
 const MaxContent = 2 << 20
 
@@ -68,12 +72,9 @@ type Artifact struct {
 	// ArchivedAt is when it was archived, zero while it is in the library. Archived
 	// artifacts keep everything, but listings and search leave them out unless asked, and
 	// only they can be deleted in bulk.
-	ArchivedAt time.Time `json:"archived_at,omitzero"`
-	// Source is where an agent made it: the machine (origin) and the agent thread. It is
-	// set once, when the page is created, and nothing changes it later; nil for pages made
-	// any other way, and for those made before it existed.
-	Source    *Source    `json:"source"`
-	Revisions []Revision `json:"revisions"`
+	ArchivedAt time.Time  `json:"archived_at,omitzero"`
+	Source     *Source    `json:"source"`
+	Revisions  []Revision `json:"revisions"`
 }
 
 // Source says which machine and which agent thread created a page.
@@ -81,6 +82,15 @@ type Source struct {
 	Origin string `json:"origin"`
 	Thread string `json:"thread"`
 }
+
+func WriterThread(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "none" || value == "shartifact-publish" || strings.Contains(value, "${") || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return value
+}
+
 type Summary struct {
 	ID          string    `json:"id"`
 	Title       string    `json:"title"`
@@ -116,9 +126,7 @@ type Input struct {
 	// Capabilities replaces the declared capabilities when present; JSON null clears them.
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 	// Owner is set by the server from the person creating it, never by the client.
-	Owner string `json:"-"`
-	// Source is set by the server from the agent connection that creates the page, never by
-	// the client, and is read only when creating: an update cannot change it.
+	Owner       string  `json:"-"`
 	Source      *Source `json:"-"`
 	BaseVersion int     `json:"base_version,omitempty"`
 }
@@ -205,10 +213,11 @@ type Store struct {
 	// DefaultKeepVersions). Set it before serving.
 	KeepVersions int
 
-	mu      sync.Mutex
-	dir     string
-	items   map[string]Artifact
-	uploads map[string]MediaUpload
+	mu       sync.Mutex
+	dir      string
+	items    map[string]Artifact
+	receipts map[string]Source
+	uploads  map[string]MediaUpload
 	// writing holds a lock per artifact, guarded by mu, that serializes the writes to that
 	// artifact's file. A save encodes and syncs the file holding only it, so a large
 	// artifact's history never holds up every other request behind mu. It is taken before
@@ -243,6 +252,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: dir, items: map[string]Artifact{}, writing: map[string]*sync.Mutex{}}
+	if err := s.loadWriterReceipts(); err != nil {
+		return nil, fmt.Errorf("read writer-receipts.jsonl: %w", err)
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
@@ -318,7 +330,7 @@ func validate(in Input) error {
 		return errors.New("kind must be html, react, markdown, slides, svg, mermaid, code, or file")
 	}
 	if len(in.Content) > MaxContent {
-		return errors.New("content exceeds 2 MiB")
+		return ErrContentTooLarge
 	}
 	if in.Kind == FileKind {
 		if _, err := ParseFileRef(in.Content); err != nil {
@@ -427,8 +439,58 @@ func (s *Store) List(f ArchiveFilter) []Summary {
 func (s *Store) summary(a Artifact) Summary {
 	r := a.Revisions[len(a.Revisions)-1]
 	return Summary{ID: a.ID, Title: r.Title, Kind: r.Kind, Version: r.Version, CreatedAt: a.CreatedAt, UpdatedAt: r.CreatedAt,
-		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: a.Source, OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
+		Description: a.Description, Icon: a.Icon, Tags: a.Tags, Pinned: a.Pinned, ArchivedAt: a.ArchivedAt, Source: s.source(a), OpenComments: s.openThreads(a.ID), Comments: len(s.comments[a.ID])}
 }
+
+func (s *Store) loadWriterReceipts() error {
+	f, err := os.Open(filepath.Join(s.dir, "writer-receipts.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	s.receipts = make(map[string]Source)
+	dec := json.NewDecoder(f)
+	for {
+		var record struct {
+			ID string `json:"id"`
+			Source
+		}
+		if err := dec.Decode(&record); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		record.Thread = WriterThread(record.Thread)
+		if record.ID == "" || record.Thread == "" || strings.TrimSpace(record.Origin) == "" {
+			return errors.New("each receipt needs id, origin and thread")
+		}
+		if old, ok := s.receipts[record.ID]; ok && old != record.Source {
+			log.Printf("action=writer_receipt outcome=conflict page=%q", record.ID)
+			s.receipts[record.ID] = Source{}
+		} else {
+			s.receipts[record.ID] = record.Source
+		}
+	}
+}
+
+func (s *Store) source(a Artifact) *Source {
+	receipt := s.receipts[a.ID]
+	if a.Source != nil {
+		src := *a.Source
+		src.Thread = WriterThread(src.Thread)
+		if src.Thread != "" || (src.Origin != "" && src.Origin != receipt.Origin) {
+			return &src
+		}
+	}
+	if receipt.Thread == "" {
+		return nil
+	}
+	return &receipt
+}
+
 func (s *Store) Get(id string) (Artifact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -437,6 +499,7 @@ func (s *Store) Get(id string) (Artifact, error) {
 		return Artifact{}, ErrNotFound
 	}
 	a.Revisions = append([]Revision(nil), a.Revisions...)
+	a.Source = s.source(a)
 	return a, nil
 }
 func (s *Store) Save(id string, in Input) (Artifact, error) {
@@ -601,6 +664,7 @@ func (s *Store) SetArchived(id string, archived bool) (Artifact, error) {
 	if archived == !a.ArchivedAt.IsZero() {
 		unlock()
 		a.Revisions = append([]Revision(nil), a.Revisions...)
+		a.Source = s.source(a)
 		return a, nil
 	}
 	a.ArchivedAt = time.Time{}
@@ -643,6 +707,7 @@ func (s *Store) write(a Artifact) (Artifact, error) {
 	s.items[a.ID] = a
 	s.mu.Unlock()
 	a.Revisions = append([]Revision(nil), a.Revisions...)
+	a.Source = s.source(a)
 	return a, nil
 }
 

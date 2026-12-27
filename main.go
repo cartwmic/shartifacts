@@ -60,7 +60,14 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	app := &server.Server{Store: st, Web: web, AllowedHosts: cfg.AllowedHosts, NoChunkUpload: cfg.NoChunkUpload, RequireSource: cfg.RequireSource, PublicOrigin: cfg.PublicOrigin, ShareOrigin: cfg.ShareOrigin, AppOrigin: cfg.AppOrigin, PrivateAppOrigin: cfg.PrivateAppOrigin, AuthProxy: cfg.AuthProxy, Auth: signIn}
+	app := &server.Server{Store: st, Web: web, AllowedHosts: cfg.AllowedHosts, NoChunkUpload: cfg.NoChunkUpload, PublicOrigin: cfg.PublicOrigin, ShareOrigin: cfg.ShareOrigin, AppOrigin: cfg.AppOrigin, PrivateAppOrigin: cfg.PrivateAppOrigin, AuthProxy: cfg.AuthProxy, Auth: signIn}
+	if dir, err := os.MkdirTemp("", "shartifacts-senders-"); err == nil {
+		app.SenderLogDir = dir
+		defer os.RemoveAll(dir)
+		log.Printf("private log for missing writers: %s", dir)
+	} else {
+		log.Printf("cannot open the private log for missing writers: %v", err)
+	}
 	for _, line := range cfg.Summary() {
 		log.Print(line)
 	}

@@ -83,8 +83,17 @@ curl -H 'Content-Type: application/json' http://localhost:8080/api/artifacts/bul
 
 ## Page source
 
-A page created through the agent connection (`/mcp`, `create_artifact`) records where it came from, in a `source` field of its own (not a tag): `{"origin": "personal", "thread": "t-1"}`. The server takes the two values from the `X-Origin` request header (the machine) and the `X-Thread` header (the agent thread). They are stored once, when the page is created, and nothing changes them later: not a new version, a tag or title edit, archive or restore, whatever headers that request sends. A page made without the headers, in the library, by upload, through the web API, or before this field existed, has `"source": null` for good. A `source` in a web API request body is refused (`400`).
+Both `create_artifact` and `POST /api/artifacts` take `X-Origin` (machine) and `X-Thread` (conversation) at creation. A tool client without a per-call header can supply `writer_thread` on `create_artifact`. Conflicting values fail. The page returns `"source":{"origin":"personal","thread":"t-1"}`. Edits, archive and restore preserve it. The API rejects a `source` in the request body. A manual page with no source returns `"source":null`. An empty thread means the machine alone is known. Neither is proof of a writer. These values describe provenance and grant no access.
 
 `GET /api/artifacts` and `GET /api/artifacts/{id}` return `source`; the MCP `list_artifacts` and `search_artifacts` tools include it for each page. Filter the list with `?origin=NAME` or `?no_source=1`.
 
-`SHARTIFACTS_REQUIRE_SOURCE=true` (`-require-source`, off by default) makes `create_artifact` refuse a call whose `X-Origin` or `X-Thread` is missing or empty: the error names the missing header, nothing is stored, and the refusal is written to the server log. Creates in the library (`POST /api/artifacts`), uploads and apps are never refused.
+A missing writer never prevents publication. A null source or an empty thread means “writer not given”. The page, lists, agent responses and shared links omit sender details.
+
+To find publishers that still need updating, the server keeps a private log outside the page directory. Each successful create without a writer adds just the token label, legacy publisher name or client address as a JSON string. A proxy address can identify several clients. Each entry expires after seven days. A normal shutdown clears the directory, so the count covers at most seven days since startup. The startup log gives the temporary directory. Set `DIR` to that directory on the server and run this command to count pages by sender.
+
+```sh
+find "$DIR" -type f -name '*.json' -exec cat {} + |
+  jq -s 'group_by(.) | map({sender: .[0], pages: length})'
+```
+
+For older pages, put verified creation receipts in `writer-receipts.jsonl` in the private data directory before starting the server. Each line looks like `{"id":"0123456789ab","origin":"personal","thread":"t-1"}`. Use only successful creation results with the exact page ID and originating conversation. A shared link alone is insufficient. The server ignores conflicting receipts, keeps any recorded writer and never changes a recorded machine. A malformed file stops startup. Moving the file aside and restarting removes the recovered associations without changing page files or revisions.

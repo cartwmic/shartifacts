@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -299,28 +300,25 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 		}{a, s.errors.forVersion(a.ID, version)}, nil
 	})
 	type CreateInput struct {
-		Title       string   `json:"title"`
-		Kind        string   `json:"kind"`
-		Content     string   `json:"content"`
-		Description string   `json:"description,omitempty"`
-		Icon        string   `json:"icon,omitempty" jsonschema:"One short generic word for its icon (chart, calendar, recipe, code, map, game, list, money, timer, music, photo, book) or an emoji"`
-		Tags        []string `json:"tags,omitempty"`
+		WriterThread string   `json:"writer_thread,omitempty" jsonschema:"When the connection cannot send X-Thread, use the current conversation ID (T3CODE_THREAD_ID in T3). Never guess or use a provider session ID."`
+		Title        string   `json:"title"`
+		Kind         string   `json:"kind"`
+		Content      string   `json:"content"`
+		Description  string   `json:"description,omitempty"`
+		Icon         string   `json:"icon,omitempty" jsonschema:"One short generic word for its icon (chart, calendar, recipe, code, map, game, list, money, timer, music, photo, book) or an emoji"`
+		Tags         []string `json:"tags,omitempty"`
 		// Capabilities are declared as on Claude's Artifact tool; db.rules take effect.
 		Capabilities map[string]any    `json:"capabilities,omitempty" jsonschema:"Optional, as Claude's: {db: {rules: [{path, read, write}]}} sets who reads and writes which documents"`
 		Files        map[string]string `json:"files,omitempty"`
 		Note         string            `json:"note,omitempty"`
 		Share        bool              `json:"share,omitempty" jsonschema:"Also make a public read-only link (needs a share origin); only when the person wants one for people outside the network. Returns share_url, and download_url for a file"`
 	}
-	mcp.AddTool(m, &mcp.Tool{Name: "create_artifact", Description: "Create an artifact (title, kind, content, optional description, tags, files and note). For kind file, content is the /media/ URL of an uploaded file. Returns id, version, title, kind, and warnings for problems the preview will hit."}, func(ctx context.Context, req *mcp.CallToolRequest, in CreateInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(m, &mcp.Tool{Name: "create_artifact", Description: "Create an artifact (title, kind, content, optional writer_thread when X-Thread is unavailable, description, tags, files and note). For kind file, content is the /media/ URL of an uploaded file. Returns id, version, title, kind, and warnings for problems the preview will hit."}, func(ctx context.Context, req *mcp.CallToolRequest, in CreateInput) (*mcp.CallToolResult, any, error) {
 		files := map[string]*string{}
 		for p, body := range in.Files {
 			files[p] = &body
 		}
-		source, e := s.sourceForCreate(src)
-		if e != nil {
-			return nil, nil, e
-		}
-		a, e := s.Store.Save("", store.Input{Source: source, Title: in.Title, Kind: in.Kind, Content: in.Content, Files: files, Note: in.Note, Description: &in.Description, Icon: &in.Icon, Tags: &in.Tags, Capabilities: rawJSON(in.Capabilities)})
+		a, e := s.createPage("create_artifact", src, in.WriterThread, store.Input{Title: in.Title, Kind: in.Kind, Content: in.Content, Files: files, Note: in.Note, Description: &in.Description, Icon: &in.Icon, Tags: &in.Tags, Capabilities: rawJSON(in.Capabilities)})
 		if e != nil {
 			return nil, nil, e
 		}
@@ -364,6 +362,10 @@ Full guide: resource ` + guideURI + ` (libraries, capabilities, comments, media,
 				return nil, nil, e
 			}
 			return nil, out, nil
+		}
+		if in.ID == "" {
+			log.Print("route=update_artifact outcome=refused reason=missing_id")
+			return nil, nil, errors.New("update_artifact needs an id; use create_artifact for a new page")
 		}
 		// Sharing is not a revision either.
 		if in.Share && in.Archived == nil && !revising {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // tool calls an MCP tool and returns its structured result ({"text"} for a text one), or its
@@ -26,7 +27,7 @@ func tool(t *testing.T, h http.Handler, name string, args map[string]any) (map[s
 }
 
 func TestListToolsPage(t *testing.T) {
-	h := testServer(t)
+	s, h := appServer(t, nil)
 	for i := 0; i < 5; i++ {
 		if w := request(h, "POST", "/api/artifacts", fmt.Sprintf(`{"title":"a%d","kind":"code","content":"x"}`, i)); w.Code != 201 {
 			t.Fatal(w.Body)
@@ -64,9 +65,18 @@ func TestListToolsPage(t *testing.T) {
 		t.Fatalf("bad cursor: %q", errText)
 	}
 
-	for _, f := range []struct{ name, mime, body string }{{"sales.csv", "text/csv", "a,b"}, {"Logo.png", "image/png", "png"}, {"photo.jpg", "image/jpeg", "jpg"}} {
-		if w := call(h, "POST", "/api/media?name="+f.name, f.body, "Content-Type", f.mime); w.Code != 201 {
+	for i, f := range []struct{ name, mime, body string }{{"sales.csv", "text/csv", "a,b"}, {"Logo.png", "image/png", "png"}, {"photo.jpg", "image/jpeg", "jpg"}} {
+		w := call(h, "POST", "/api/media?name="+f.name, f.body, "Content-Type", f.mime)
+		if w.Code != 201 {
 			t.Fatal(w.Body)
+		}
+		path, _, err := s.Store.MediaPath(decodeBody(t, w)["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(int64(i+1), 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
 		}
 	}
 	names := func(args map[string]any) string {
