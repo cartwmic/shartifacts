@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unique"
 )
 
 // Source is what an artifact contributes to search: its latest revision and the
@@ -73,7 +74,7 @@ type Doc struct {
 	// forms counts how each indexed term was written, for corrections and labels. It is a
 	// flat list, not a map of maps: a map per term costs a few hundred bytes even for the
 	// one spelling nearly every term has, which across a library outweighed all its text.
-	forms  []formVote
+	forms  []unique.Handle[formVote]
 	folded string
 }
 
@@ -138,9 +139,9 @@ func NewDoc(src Source) *Doc {
 		d.tf[f], d.length[f] = tf, n
 	}
 	d.folded = folded.String()
-	d.forms = make([]formVote, 0, len(votes))
+	d.forms = make([]unique.Handle[formVote], 0, len(votes))
 	for k, n := range votes {
-		d.forms = append(d.forms, formVote{k.term, k.form, n})
+		d.forms = append(d.forms, unique.Make(formVote{k.term, k.form, n}))
 	}
 	return d
 }
@@ -184,7 +185,8 @@ func Build(docs []*Doc) *Index {
 				}
 			}
 		}
-		for _, v := range d.forms {
+		for _, vote := range d.forms {
+			v := vote.Value()
 			if votes[v.term] == nil {
 				votes[v.term] = map[string]int{}
 			}
