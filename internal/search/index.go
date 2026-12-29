@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unique"
 )
 
 // Source is what an artifact contributes to search: its latest revision and the
@@ -74,14 +73,13 @@ type Doc struct {
 	// forms counts how each indexed term was written, for corrections and labels. It is a
 	// flat list, not a map of maps: a map per term costs a few hundred bytes even for the
 	// one spelling nearly every term has, which across a library outweighed all its text.
-	forms  []unique.Handle[formVote]
+	forms  []formVote
 	folded string
 }
 
-// formVote says a term was written as form n times in one artifact.
 type formVote struct {
-	term, form string
-	n          int32
+	offset uint32
+	n      int32
 }
 
 func NewDoc(src Source) *Doc {
@@ -109,8 +107,7 @@ func NewDoc(src Source) *Doc {
 		fComments:    strings.Join(src.Comments, "\n"),
 		fCode:        strings.Join(append(t.code, names...), "\n"),
 	}
-	type spelling struct{ term, form string }
-	votes := map[spelling]int32{}
+	votes := map[string]formVote{}
 	var folded strings.Builder
 	for f := range d.text {
 		if len(d.text[f]) > maxText {
@@ -119,6 +116,7 @@ func NewDoc(src Source) *Doc {
 		tf, n := map[string]int32{}, 0
 		words(d.text[f], func(w string, _, _ int) {
 			nw := normal(w)
+			start := folded.Len()
 			if field(f) != fKind {
 				folded.WriteString(nw)
 				folded.WriteByte(' ')
@@ -130,7 +128,7 @@ func NewDoc(src Source) *Doc {
 			tf[t]++
 			n++
 			if field(f) != fCode && field(f) != fKind {
-				votes[spelling{t, nw}]++
+				votes[nw] = formVote{uint32(start), votes[nw].n + 1}
 			}
 		})
 		if field(f) != fKind {
@@ -139,9 +137,9 @@ func NewDoc(src Source) *Doc {
 		d.tf[f], d.length[f] = tf, n
 	}
 	d.folded = folded.String()
-	d.forms = make([]unique.Handle[formVote], 0, len(votes))
-	for k, n := range votes {
-		d.forms = append(d.forms, unique.Make(formVote{k.term, k.form, n}))
+	d.forms = make([]formVote, 0, len(votes))
+	for _, vote := range votes {
+		d.forms = append(d.forms, vote)
 	}
 	return d
 }
@@ -185,12 +183,13 @@ func Build(docs []*Doc) *Index {
 				}
 			}
 		}
-		for _, vote := range d.forms {
-			v := vote.Value()
-			if votes[v.term] == nil {
-				votes[v.term] = map[string]int{}
+		for _, v := range d.forms {
+			form, _, _ := strings.Cut(d.folded[v.offset:], " ")
+			t := stem(form)
+			if votes[t] == nil {
+				votes[t] = map[string]int{}
 			}
-			votes[v.term][v.form] += int(v.n)
+			votes[t][form] += int(v.n)
 		}
 		for _, tag := range d.Tags {
 			if t := term(tag); t != "" && !strings.ContainsAny(tag, "- ") {
