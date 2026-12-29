@@ -51,9 +51,10 @@ func TestIndexedDocsStayNearTheirTextSize(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	held := int(after.HeapAlloc) - int(before.HeapAlloc)
 	t.Logf("%d bytes of text held as %d bytes (%.1fx)", text, held, float64(held)/float64(text))
-	if limit := 16 * text; held > limit {
+	if limit := 8 * text; held > limit {
 		t.Errorf("indexing %d bytes of text holds %d bytes, over %d", text, held, limit)
 	}
+	runtime.KeepAlive(sources)
 	runtime.KeepAlive(ix)
 	runtime.KeepAlive(docs)
 }
